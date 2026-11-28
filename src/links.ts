@@ -45,9 +45,35 @@ export interface LinkRequest {
   bundle: "file" | "zip";
 }
 
+/** A notice name the SDK writes: a plain file name, never a path. */
+export const NOTICE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+/** One of the build's documents a 200 names: its signed link, and where it goes beside a plain file. */
+export interface LinkDocument {
+  url: string;
+  /** `columns.json`, or the notice's file name. */
+  name: string;
+  kind: "columns" | "notice";
+}
+
 type Answer =
-  | { state: "ready"; url: string }
+  | { state: "ready"; url: string; documents: LinkDocument[] }
   | { state: "preparing"; waitSeconds: number; build: unknown; status: number; body: unknown };
+
+/** The documents a 200 names (`documents.columns` and each notice); a notice whose name is not a plain file name is skipped. */
+function documentsOf(body: any): LinkDocument[] {
+  const named = body?.documents;
+  if (named === null || typeof named !== "object" || Array.isArray(named)) return [];
+  const out: LinkDocument[] = [];
+  if (typeof named.columns === "string" && named.columns !== "") out.push({ url: named.columns, name: "columns.json", kind: "columns" });
+  for (const notice of Array.isArray(named.notices) ? named.notices : []) {
+    if (notice === null || typeof notice !== "object") continue;
+    if (typeof notice.name === "string" && NOTICE_NAME.test(notice.name) && typeof notice.url === "string" && notice.url !== "") {
+      out.push({ url: notice.url, name: notice.name, kind: "notice" });
+    }
+  }
+  return out;
+}
 
 function seconds(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
@@ -80,7 +106,7 @@ async function readAnswer(resp: Response): Promise<Answer> {
     };
   }
   if (resp.status === 200 && body.state === "ready" && typeof body.url === "string" && body.url !== "") {
-    return { state: "ready", url: body.url };
+    return { state: "ready", url: body.url, documents: documentsOf(body) };
   }
   throw unexpected(resp, body);
 }
@@ -115,6 +141,20 @@ export async function fetchViaLink(
   fallbackRoute: string,
   signal?: AbortSignal,
 ): Promise<Response> {
+  return (await fetchViaLinkWithDocuments(t, slug, body, fallbackRoute, signal)).resp;
+}
+
+/**
+ * {@link fetchViaLink}, with the build's documents the link route named (none on the old route's fallback): the caller
+ * writes them beside a plain file, each fetched like the file, without the API key.
+ */
+export async function fetchViaLinkWithDocuments(
+  t: Transport,
+  slug: string,
+  body: LinkRequest,
+  fallbackRoute: string,
+  signal?: AbortSignal,
+): Promise<{ resp: Response; documents: LinkDocument[] }> {
   const started = clock.now();
   for (;;) {
     let resp: Response;
@@ -122,12 +162,12 @@ export async function fetchViaLink(
       resp = await t.request(`/v1/dataset/${slug}/exports`, undefined, signal, { method: "POST", json: body });
     } catch (e) {
       if (e instanceof TopolabError && e.status !== undefined && FALLBACK_STATUS.has(e.status)) {
-        return t.request(fallbackRoute, undefined, signal);
+        return { resp: await t.request(fallbackRoute, undefined, signal), documents: [] };
       }
       throw e;
     }
     const answer = await readAnswer(resp);
-    if (answer.state === "ready") return t.fetchSigned(answer.url, signal);
+    if (answer.state === "ready") return { resp: await t.fetchSigned(answer.url, signal), documents: answer.documents };
     if (clock.now() - started + answer.waitSeconds * 1000 > MAX_WAIT_MS) throw stillPreparing(answer);
     await clock.sleep(answer.waitSeconds * 1000, signal);
     if (signal?.aborted) throw aborted();

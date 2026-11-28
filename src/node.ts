@@ -1,11 +1,11 @@
 import { createWriteStream } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { ARCHIVE_FORMATS, archivePath, normalizeArchiveMonth } from "./dataset";
 import type { Dataset } from "./dataset";
-import { fetchViaLink } from "./links";
+import { fetchViaLink, fetchViaLinkWithDocuments } from "./links";
 
 async function stream(resp: Response, path: string): Promise<string> {
   if (!resp.body) throw new Error("empty response body");
@@ -24,6 +24,10 @@ async function stream(resp: Response, path: string): Promise<string> {
  * without the link route (404 or 405) gets today's `GET .../files/{format}`
  * instead, decided on every call. Other errors (402, 403, 5xx) are thrown.
  *
+ * The build's documents the link route names are written beside the file:
+ * `<path>.columns.json` and `<path>.notices/<name>`, fetched like the file. A
+ * document that cannot be fetched fails the call.
+ *
  * Creates the destination directory if it does not exist. Pass `opts.signal`
  * to cancel an in-flight download or a wait (e.g. on user abort or a wrapping
  * timeout).
@@ -37,14 +41,22 @@ export async function download(
   if (!ARCHIVE_FORMATS.has(format))
     throw new Error(`download format must be one of ${[...ARCHIVE_FORMATS].join(", ")}`);
   await mkdir(dirname(path), { recursive: true });
-  const resp = await fetchViaLink(
+  const { resp, documents } = await fetchViaLinkWithDocuments(
     ds.t,
     ds.slug,
     { format, bundle: "file" },
     `/v1/dataset/${ds.slug}/files/${format}`,
     opts.signal,
   );
-  return stream(resp, path);
+  await stream(resp, path);
+  // The build's documents beside the file (the zip of downloadArchive() holds them): `<path>.columns.json` and
+  // `<path>.notices/<name>`, fetched like the file, without the API key. One that cannot be fetched fails the call.
+  for (const document of documents) {
+    const target = document.kind === "columns" ? `${path}.columns.json` : join(`${path}.notices`, document.name);
+    if (document.kind === "notice") await mkdir(`${path}.notices`, { recursive: true });
+    await stream(await ds.t.fetchSigned(document.url, opts.signal), target);
+  }
+  return path;
 }
 
 /**

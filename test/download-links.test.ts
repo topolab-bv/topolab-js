@@ -621,3 +621,62 @@ describe("sample() is unchanged", () => {
     expect(api.seen.map((s) => s.route)).toEqual([`GET /v1/dataset/${TABLE}/sample/geojson`]);
   });
 });
+
+describe("link route: the build's documents beside a plain file", () => {
+  const COLUMNS_PATH = `/platform-staging-datasets/exports/${TABLE}/2026-12/standard/20261202T020000Z-a1b2c3d4-w1/columns.json`;
+  const NOTICE_PATH = `/platform-staging-datasets/exports/${TABLE}/2026-12/standard/20261202T020000Z-a1b2c3d4-w1/notices/osm.txt`;
+  const COLUMNS = '{"tier":"standard","columns":[{"name":"location_name"}]}';
+  const NOTICE = "OpenStreetMap contributors, ODbL 1.0\n";
+  const documents = (s: Mock, name = "osm.txt") => ({
+    columns: `${s.url}${COLUMNS_PATH}?${SIGNED_QUERY}`,
+    notices: [{ name, url: `${s.url}${NOTICE_PATH}?${SIGNED_QUERY}` }],
+  });
+
+  it("download() writes <file>.columns.json and <file>.notices/<name>, fetched without the key", async () => {
+    const { ds } = await servers((s) => ({ [LINK]: ready(s, { documents: documents(s) }) }), {
+      [signedRoute]: { status: 200, body: LINK_CSV },
+      [`GET ${COLUMNS_PATH}`]: { status: 200, body: COLUMNS },
+      [`GET ${NOTICE_PATH}`]: { status: 200, body: NOTICE },
+    });
+    const path = out("mcdonalds.csv");
+    await download(ds, path, { format: "csv" });
+    expect(readFileSync(path, "utf8")).toBe(LINK_CSV);
+    expect(readFileSync(`${path}.columns.json`, "utf8")).toBe(COLUMNS);
+    expect(readFileSync(join(`${path}.notices`, "osm.txt"), "utf8")).toBe(NOTICE);
+    for (const route of [`GET ${COLUMNS_PATH}`, `GET ${NOTICE_PATH}`]) {
+      const seen = storage!.seen.find((s) => s.route === route)!;
+      expect(seen.headers["x-api-key"]).toBeUndefined();
+      expect(seen.url).toContain(SIGNED_QUERY);
+    }
+  });
+
+  it("skips a notice whose name is not a plain file name", async () => {
+    const { ds } = await servers((s) => ({ [LINK]: ready(s, { documents: { columns: null, notices: documents(s, "../escape.txt").notices } }) }), {
+      [signedRoute]: { status: 200, body: LINK_CSV },
+    });
+    const path = out("mcdonalds.csv");
+    await download(ds, path, { format: "csv" });
+    expect(readdirSync(dir).sort()).toEqual(["mcdonalds.csv"]);
+    expect(storage!.count(`GET ${NOTICE_PATH}`)).toBe(0);
+  });
+
+  it("a document that cannot be fetched fails the call, without the signed query", async () => {
+    const { ds } = await servers((s) => ({ [LINK]: ready(s, { documents: documents(s) }) }), {
+      [signedRoute]: { status: 200, body: LINK_CSV },
+      [`GET ${COLUMNS_PATH}`]: { status: 200, body: COLUMNS },
+      [`GET ${NOTICE_PATH}`]: { status: 403, body: "<Error>SignatureDoesNotMatch</Error>" },
+    });
+    const error = await download(ds, out("m.csv"), { format: "csv" }).catch((e) => e);
+    expect(error).toBeInstanceOf(TopolabError);
+    expect(inspect(error)).not.toContain("X-Goog-Signature");
+  });
+
+  it("downloadArchive() writes the zip only: it holds the documents", async () => {
+    const { ds } = await servers((s) => ({ [LINK]: ready(s, { month: "2026-11", documents: documents(s) }) }), {
+      [signedRoute]: { status: 200, body: ZIP },
+    });
+    await downloadArchive(ds, out("november.zip"), { month: "2026-11", format: "csv" });
+    expect(readdirSync(dir)).toEqual(["november.zip"]);
+    expect(storage!.count(`GET ${COLUMNS_PATH}`)).toBe(0);
+  });
+});
