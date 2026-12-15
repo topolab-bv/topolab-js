@@ -48,11 +48,45 @@ describe("errorFromResponse", () => {
   });
 
   it("recognises every add-on slug the platform sells", async () => {
-    for (const slug of ["api-access", "gis-access", "archived-data", "high-value-data", "sql-access"]) {
+    for (const slug of ["api-access", "gis-access", "archived-data", "sql-access"]) {
       const e = await errorFromResponse(resp(403, { message: `This endpoint requires the ${slug} add-on` }));
       expect((e as AddonRequiredError).addon).toBe(slug);
     }
   });
+  it("keys the Advanced refusal on its code, whatever the message says", async () => {
+    const e = await errorFromResponse(
+      resp(403, {
+        code: "ADVANCED_REQUIRED",
+        legacyCode: "HIGH_VALUE_DATA_REQUIRED",
+        message: "This pipeline reads Advanced columns",
+        details: { columns: ["email"], datasetIds: ["d1"] },
+      }),
+    );
+    expect(e).toBeInstanceOf(AddonRequiredError);
+    expect((e as AddonRequiredError).addon).toBe("advanced");
+    expect((e as AddonRequiredError).code).toBe("ADVANCED_REQUIRED");
+    expect((e as AddonRequiredError).details).toEqual({ columns: ["email"], datasetIds: ["d1"] });
+  });
+
+  it("still reads the old Advanced code from an older engine", async () => {
+    const e = await errorFromResponse(resp(403, { code: "HIGH_VALUE_DATA_REQUIRED", message: "x" }));
+    expect((e as AddonRequiredError).addon).toBe("advanced");
+  });
+
+  it("reports the old add-on slug in a message as advanced", async () => {
+    const e = await errorFromResponse(resp(403, { code: 403, message: "This endpoint requires the high-value-data add-on" }));
+    expect((e as AddonRequiredError).addon).toBe("advanced");
+  });
+
+  it("takes the add-on from ADDON_REQUIRED's details and ignores the message", async () => {
+    const e = await errorFromResponse(
+      resp(403, { code: "ADDON_REQUIRED", message: "nothing useful here", details: { addon: "api_access" } }),
+    );
+    expect(e).toBeInstanceOf(AddonRequiredError);
+    expect((e as AddonRequiredError).addon).toBe("api-access");
+    expect((e as AddonRequiredError).code).toBe("ADDON_REQUIRED");
+  });
+
   it("maps 403 access", async () => {
     expect(await errorFromResponse(resp(403, { message: "Organization does not have access" }))).toBeInstanceOf(
       AccessDeniedError,

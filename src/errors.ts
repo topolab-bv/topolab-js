@@ -86,9 +86,18 @@ export class RateLimitError extends TopolabError {
   }
 }
 
-// Add-on identifiers are hyphenated slugs (api-access, gis-access,
-// archived-data, high-value-data, sql-access) and the two real message shapes
-// spell them differently:
+// The Advanced refusal is keyed on the envelope's `code`, never on its prose:
+// `ADVANCED_REQUIRED`, or the old `HIGH_VALUE_DATA_REQUIRED` (sent as `code` by
+// older engines and as `legacyCode` alongside the new one).
+const ADVANCED_CODES = new Set(["ADVANCED_REQUIRED", "HIGH_VALUE_DATA_REQUIRED"]);
+
+/** The add-on slug of the Advanced tier. */
+export const ADVANCED_ADDON = "advanced";
+
+// The API-key guards refuse a missing add-on with a plain 403 whose `code` is
+// the number 403, so for those the message is the only signal. Add-on ids are
+// hyphenated slugs (api-access, gis-access, archived-data, sql-access) and the
+// two real message shapes spell them differently:
 //   "This endpoint requires the api-access add-on"
 //   "Archive access requires the Archived Data add-on. Please upgrade to ..."
 // A \w+ capture stops at the hyphen and matches neither, so match lazily up to
@@ -96,7 +105,20 @@ export class RateLimitError extends TopolabError {
 const ADDON_RE = /requires the (.+?) add-?on/i;
 
 function addonSlug(raw: string): string {
-  return raw.trim().toLowerCase().replace(/\s+/g, "-");
+  const slug = raw.trim().toLowerCase().replace(/\s+/g, "-");
+  // The old name of the Advanced tier is an alias, never reported.
+  return slug === "high-value-data" ? ADVANCED_ADDON : slug;
+}
+
+/** The add-on named by a coded `ADDON_REQUIRED` refusal (`details.addon`), as a slug. */
+function codedAddon(body: any): string | undefined {
+  if (body?.code !== "ADDON_REQUIRED") return undefined;
+  const a = body?.details?.addon;
+  return typeof a === "string" && a.trim() !== "" ? addonSlug(a.replace(/_/g, "-")) : undefined;
+}
+
+function isAdvancedRefusal(body: any): boolean {
+  return ADVANCED_CODES.has(body?.code) || ADVANCED_CODES.has(body?.legacyCode);
 }
 
 /** The envelope's `code` (a non-empty string or a finite number), else the HTTP
@@ -178,6 +200,11 @@ export async function errorFromResponse(resp: Response): Promise<TopolabError> {
         available: finiteNumber(base.details?.available),
       });
     case 403: {
+      if (isAdvancedRefusal(body)) return new AddonRequiredError(msg, { ...base, addon: ADVANCED_ADDON });
+      // The code is the contract; the prose match is the fallback for older
+      // servers that send a plain 403.
+      const coded = codedAddon(body);
+      if (coded) return new AddonRequiredError(msg, { ...base, addon: coded });
       const m = ADDON_RE.exec(msg);
       return m ? new AddonRequiredError(msg, { ...base, addon: addonSlug(m[1]) }) : new AccessDeniedError(msg, base);
     }
