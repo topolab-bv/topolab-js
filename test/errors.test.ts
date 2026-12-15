@@ -78,6 +78,15 @@ describe("errorFromResponse", () => {
     expect((e as AddonRequiredError).addon).toBe("advanced");
   });
 
+  it("takes the add-on from ADDON_REQUIRED's details and ignores the message", async () => {
+    const e = await errorFromResponse(
+      resp(403, { code: "ADDON_REQUIRED", message: "nothing useful here", details: { addon: "api_access" } }),
+    );
+    expect(e).toBeInstanceOf(AddonRequiredError);
+    expect((e as AddonRequiredError).addon).toBe("api-access");
+    expect((e as AddonRequiredError).code).toBe("ADDON_REQUIRED");
+  });
+
   it("maps 403 access", async () => {
     expect(await errorFromResponse(resp(403, { message: "Organization does not have access" }))).toBeInstanceOf(
       AccessDeniedError,

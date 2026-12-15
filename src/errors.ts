@@ -110,6 +110,13 @@ function addonSlug(raw: string): string {
   return slug === "high-value-data" ? ADVANCED_ADDON : slug;
 }
 
+/** The add-on named by a coded `ADDON_REQUIRED` refusal (`details.addon`), as a slug. */
+function codedAddon(body: any): string | undefined {
+  if (body?.code !== "ADDON_REQUIRED") return undefined;
+  const a = body?.details?.addon;
+  return typeof a === "string" && a.trim() !== "" ? addonSlug(a.replace(/_/g, "-")) : undefined;
+}
+
 function isAdvancedRefusal(body: any): boolean {
   return ADVANCED_CODES.has(body?.code) || ADVANCED_CODES.has(body?.legacyCode);
 }
@@ -194,6 +201,10 @@ export async function errorFromResponse(resp: Response): Promise<TopolabError> {
       });
     case 403: {
       if (isAdvancedRefusal(body)) return new AddonRequiredError(msg, { ...base, addon: ADVANCED_ADDON });
+      // The code is the contract; the prose match is the fallback for older
+      // servers that send a plain 403.
+      const coded = codedAddon(body);
+      if (coded) return new AddonRequiredError(msg, { ...base, addon: coded });
       const m = ADDON_RE.exec(msg);
       return m ? new AddonRequiredError(msg, { ...base, addon: addonSlug(m[1]) }) : new AccessDeniedError(msg, base);
     }
