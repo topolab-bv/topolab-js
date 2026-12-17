@@ -117,7 +117,7 @@ export interface CoordinateGeometry {
  *  `unknown`; `GET /v1/dataset/{table}` describes them in `columns`. An empty
  *  value is `null` and a list (`tags`, `category_path`, `services`) is an
  *  array. The advanced columns (such as `phone`, `email`, `website`, `hours`)
- *  and their credit columns are present only with the High-Value Data add-on
+ *  and their credit columns are present only with Advanced columns
  *  for the dataset; a column the dataset keeps private is absent. */
 export interface CoordinateRow {
   /** The record's identifier; rows are ordered by it. */
