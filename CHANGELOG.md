@@ -2,6 +2,15 @@
 
 ## Unreleased
 ### Changed
+- **Breaking: coordinate rows are flat.** `ds.coordinates()` follows the API's
+  new row: each `CoordinateRow` is the free sample's row for your tier plus the
+  record's `id`, with the dataset's columns on the row itself (`row.city`, was
+  `row.metadata.city`). `latitude` and `longitude` are numbers (were decimal
+  strings) or `null`, `geo_type` is the served geometry's type (`"POINT"`), and
+  `geometry` is a GeoJSON Point (was `location`). `metadata` and `location` are
+  gone. The row's keys keep the API's column order. `CoordinateGeometry` is now
+  the Point type. Needs an API that serves flat rows; pre-1.0, so this is a
+  minor release.
 - The API-key add-on refusal `ADDON_REQUIRED` (403) is recognised by its code: the add-on is read from `details.addon` (`api_access` reads as `api-access`) and the message is ignored. The message match stays only as a fallback for older servers and goes when the server always sends the code.
 - The Advanced refusal is recognised by the error envelope's `code`
   (`ADVANCED_REQUIRED`, or the old `HIGH_VALUE_DATA_REQUIRED` in `code` or
