@@ -1,8 +1,11 @@
 // Downloads through the link route, with a per-call fallback to the old routes.
 //
 // POST /v1/dataset/{table}/exports answers 200 with a short-lived signed URL to
-// a ready file, or 202 while the file is being prepared. The signed URL is
-// fetched with a plain fetch that sends neither the API key nor Accept.
+// a ready file, or 202 while the file is being prepared. The link is a URL on
+// the API itself, fetched with the same X-API-Key header, and only when the
+// link's origin equals the API base URL's origin; any other host gets no key.
+// A refused link is a typed error whose code is LINK_WRONG_CALLER,
+// LINK_NOT_CHARGED (403), LINK_NOT_FOUND (404) or LINK_EXPIRED (410).
 //
 // A server without the link route answers it with 404 (or 405). The call then
 // goes to the old route (GET .../files/{format} or

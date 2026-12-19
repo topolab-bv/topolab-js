@@ -2,6 +2,14 @@
 
 ## Unreleased
 ### Changed
+- **Download links need your API key.** The links `download()` and
+  `downloadArchive()` follow (the file and its documents) are now URLs on the
+  API, no longer signed storage URLs. They are fetched with `X-API-Key`, only
+  when the link's origin equals the `baseUrl` origin; a link to another host,
+  or a redirect to one, never gets the key (redirects are followed by hand, and once a hop has left the API's origin no later hop carries it, even one back on that origin).
+  A refused link throws a typed error carrying `LINK_WRONG_CALLER`,
+  `LINK_NOT_CHARGED`, `LINK_NOT_FOUND` or `LINK_EXPIRED` as `.code`. Links
+  expire after 10 minutes. Patch release.
 - **Breaking: coordinate rows are flat.** `ds.coordinates()` follows the API's
   new row: each `CoordinateRow` is the free sample's row for your tier plus the
   record's `id`, with the dataset's columns on the row itself (`row.city`, was

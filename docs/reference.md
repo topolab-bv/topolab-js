@@ -125,7 +125,7 @@ Both stream to disk, create the destination directory if missing, and accept an
 of the core entry so the browser bundle stays free of `node:` imports.
 
 Both fetch through the link route (`POST /v1/dataset/{table}/exports`): a
-10-minute signed link fetched without `X-API-Key` or `Accept`, waiting while the
+10-minute download link fetched with `X-API-Key` when it is on the API's origin (never to another host), waiting while the
 file is prepared (at most 30 minutes, then `ServerError` with
 `code === "FILE_PREPARING"`). A 404 or 405 from the link route sends that call
 to the old route (`GET .../files/{format}` or

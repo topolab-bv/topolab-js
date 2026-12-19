@@ -125,8 +125,8 @@ await download(tl.dataset("nl-domino-poi"), "dominos-nl.geojson", { format: "geo
 filesystem — the core entry point stays browser-safe. `downloadArchive` lives
 there for the same reason.
 
-Both fetch the file through a 10-minute signed link that is requested with your
-key and fetched without it. On a server without the link route they use the old
+Both fetch the file through a download link that expires after 10 minutes. The
+link is opened with your API key, and only when it points at the API's own host. On a server without the link route they use the old
 routes, decided on every call. See
 [the guide](docs/guide.md#how-download-and-downloadarchive-fetch-a-file).
 
