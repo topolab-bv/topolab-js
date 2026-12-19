@@ -91,8 +91,12 @@ export class Transport {
     };
     remember(url, target);
     const describe = (text: string) => withoutQuery(text, [...queries].sort((a, b) => b.length - a.length));
+    // Once a hop has left the API's origin, no later hop carries the key, even
+    // one that comes back to the API's origin.
+    let left = false;
     for (let hops = 0; ; hops++) {
-      const own = target.origin === new URL(this.baseUrl).origin;
+      const own = !left && target.origin === new URL(this.baseUrl).origin;
+      if (!own) left = true;
       const resp = await this.send(
         target,
         { method: "GET", headers: own ? { "X-API-Key": this.headers["X-API-Key"], "User-Agent": this.headers["User-Agent"] } : undefined, redirect: "manual" },

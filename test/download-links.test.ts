@@ -753,6 +753,28 @@ describe("links on the API's own origin carry the key", () => {
     expect(storage.seen.find((s) => s.route === signedRoute)!.headers["x-api-key"]).toBeUndefined();
   });
 
+  it("a redirect that leaves the API origin and comes back carries no key on the last hop", async () => {
+    const routes: Record<string, Reply | Reply[]> = {};
+    const { ds, api, storage: first } = await ownApi(routes, {});
+    routes[LINK] = ownReady(api);
+    // the storage host bounces the request back onto the API
+    await first.close();
+    storage = await mockServer({
+      [signedRoute]: { status: 302, headers: { location: `${api.url}${OWN_PATH}?back=1` } },
+    });
+    routes[ownRoute] = [
+      { status: 302, headers: { location: `${storage.url}${SIGNED_PATH}?${SIGNED_QUERY}` } },
+      { status: 200, body: LINK_CSV },
+    ];
+
+    await download(ds, out("x.csv"), { format: "csv" });
+
+    const hops = api.seen.filter((s) => s.route === ownRoute);
+    expect(hops).toHaveLength(2);
+    expect(hops[0].headers["x-api-key"]).toBe("tlb_test_key");
+    expect(hops[1].headers["x-api-key"]).toBeUndefined();
+  });
+
   it.each([
     [410, "LINK_EXPIRED"],
     [404, "LINK_NOT_FOUND"],

@@ -195,7 +195,7 @@ to the file: `download` asks for the current month's file as it is
 (`{ format, month, bundle: "zip" }`). The link is valid for 10 minutes and is a URL
 on the API itself, so it is fetched with your `X-API-Key`. The key is sent only
 when the link's origin equals the client's `baseUrl` origin; a link to any other
-host, or a redirect to one, gets no key. A refused link throws a typed error
+host, or a redirect to one, gets no key, and neither does any later hop once a redirect has left the API's origin. A refused link throws a typed error
 whose `code` is `LINK_WRONG_CALLER`, `LINK_NOT_CHARGED` (403), `LINK_NOT_FOUND`
 (404) or `LINK_EXPIRED` (410); ask again for a new link.
 
