@@ -189,12 +189,15 @@ await download(tl.dataset("nl-domino-poi"), "out.geojson", { signal: ctrl.signal
 
 ### How `download` and `downloadArchive` fetch a file
 
-Both ask the link route, `POST /v1/dataset/{table}/exports`, for a signed link
+Both ask the link route, `POST /v1/dataset/{table}/exports`, for a download link
 to the file: `download` asks for the current month's file as it is
 (`{ format, bundle: "file" }`), `downloadArchive` for one month's zip
-(`{ format, month, bundle: "zip" }`). The link is valid for 10 minutes and is
-fetched with a plain `fetch` that sends neither `X-API-Key` nor `Accept`, so
-the key never reaches the storage host.
+(`{ format, month, bundle: "zip" }`). The link is valid for 10 minutes and is a URL
+on the API itself, so it is fetched with your `X-API-Key`. The key is sent only
+when the link's origin equals the client's `baseUrl` origin; a link to any other
+host, or a redirect to one, gets no key. A refused link throws a typed error
+whose `code` is `LINK_WRONG_CALLER`, `LINK_NOT_CHARGED` (403), `LINK_NOT_FOUND`
+(404) or `LINK_EXPIRED` (410); ask again for a new link.
 
 - **Ready (200):** the file is fetched from the link and written to `path`.
   `download()` also writes the build's documents beside it, fetched the same

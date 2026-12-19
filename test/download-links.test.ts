@@ -2,8 +2,8 @@
 // (POST /v1/dataset/:table/exports).
 //
 // The link route answers 200 with a 10-minute signed URL, or 202 while the file
-// is being prepared. The SDK fetches the signed URL with a plain fetch that
-// sends neither X-API-Key nor Accept. A server without the route (404, or 405)
+// is being prepared. The SDK fetches the link with X-API-Key only when the
+// link is on the API's own origin; another host gets no key. A server without the route (404, or 405)
 // gets today's call to the old route instead, decided on every call. 402, 403
 // and 5xx are raised.
 //
@@ -187,7 +187,7 @@ const signedRoute = `GET ${SIGNED_PATH}`;
 const out = (name: string) => join(dir, name);
 
 describe("link route: ready", () => {
-  it("download() posts the link route and fetches the signed URL without the key or Accept", async () => {
+  it("download() posts the link route and fetches a foreign-host link without the key or Accept", async () => {
     const { ds, api, storage } = await servers(
       (s) => ({ [LINK]: ready(s), [FILES_CSV]: { status: 200, body: OLD_CSV } }),
       { [signedRoute]: { status: 200, body: LINK_CSV } },
@@ -678,5 +678,99 @@ describe("link route: the build's documents beside a plain file", () => {
     await downloadArchive(ds, out("november.zip"), { month: "2026-11", format: "csv" });
     expect(readdirSync(dir)).toEqual(["november.zip"]);
     expect(storage!.count(`GET ${COLUMNS_PATH}`)).toBe(0);
+  });
+});
+
+describe("links on the API's own origin carry the key", () => {
+  const OWN_PATH = `/v1/dataset/${TABLE}/exports/file`;
+  const OWN_QUERY = "format=csv&bundle=file&month=2026-12&lid=tok123";
+  const ownRoute = `GET ${OWN_PATH}`;
+  const ownReady = (a: Mock, over: Record<string, unknown> = {}): Reply => ({
+    status: 200,
+    json: { state: "ready", url: `${a.url}${OWN_PATH}?${OWN_QUERY}`, month: "2026-12", build: BUILD, ...over },
+  });
+
+  /** An API whose link route names a link on the API itself. */
+  async function ownApi(routes: Record<string, Reply | Reply[]>, storageRoutes: Record<string, Reply | Reply[]> = {}) {
+    storage = await mockServer(storageRoutes);
+    // The route table is read per request, so a test can name the API's own URL after it starts.
+    api = await mockServer(routes);
+    const ds = new Client({ apiKey: "tlb_test_key", baseUrl: api.url }).dataset(TABLE);
+    return { ds, api, storage };
+  }
+
+  it("sends X-API-Key to a link on the API's origin, query intact", async () => {
+    // Route table is read per request, so the link can name the API's own URL.
+    const routes: Record<string, Reply | Reply[]> = { [ownRoute]: { status: 200, body: LINK_CSV } };
+    const { ds, api } = await ownApi(routes);
+    routes[LINK] = ownReady(api);
+
+    await download(ds, out("x.csv"), { format: "csv" });
+
+    expect(readFileSync(out("x.csv"), "utf8")).toBe(LINK_CSV);
+    const fetched = api.seen.find((s) => s.route === ownRoute)!;
+    expect(fetched.headers["x-api-key"]).toBe("tlb_test_key");
+    expect(fetched.url).toBe(`${OWN_PATH}?${OWN_QUERY}`);
+  });
+
+  it("a relative link resolves against the API and carries the key", async () => {
+    const routes: Record<string, Reply | Reply[]> = {
+      [LINK]: { status: 200, json: { state: "ready", url: `${OWN_PATH}?${OWN_QUERY}`, build: BUILD } },
+      [ownRoute]: { status: 200, body: LINK_CSV },
+    };
+    const { ds, api } = await ownApi(routes);
+    await download(ds, out("x.csv"), { format: "csv" });
+    expect(api.seen.find((s) => s.route === ownRoute)!.headers["x-api-key"]).toBe("tlb_test_key");
+  });
+
+  it("documents on the API origin carry the key; a foreign document does not", async () => {
+    const routes: Record<string, Reply | Reply[]> = { [ownRoute]: { status: 200, body: LINK_CSV } };
+    const { ds, api, storage } = await ownApi(routes, { [`GET /doc/osm.txt`]: { status: 200, body: "n" } });
+    const DOC = `/v1/dataset/${TABLE}/exports/documents/columns.json`;
+    routes[`GET ${DOC}`] = { status: 200, body: "{}" };
+    routes[LINK] = ownReady(api, {
+      documents: {
+        columns: `${api.url}${DOC}?tier=standard&month=2026-12`,
+        notices: [{ name: "osm.txt", url: `${storage.url}/doc/osm.txt` }],
+      },
+    });
+
+    await download(ds, out("x.csv"), { format: "csv" });
+
+    expect(api.seen.find((s) => s.route === `GET ${DOC}`)!.headers["x-api-key"]).toBe("tlb_test_key");
+    expect(storage.seen.find((s) => s.route === "GET /doc/osm.txt")!.headers["x-api-key"]).toBeUndefined();
+  });
+
+  it("a redirect to another host drops the key", async () => {
+    const routes: Record<string, Reply | Reply[]> = {};
+    const { ds, api, storage } = await ownApi(routes, { [signedRoute]: { status: 200, body: LINK_CSV } });
+    routes[LINK] = ownReady(api);
+    routes[ownRoute] = { status: 302, headers: { location: `${storage.url}${SIGNED_PATH}?${SIGNED_QUERY}` } };
+
+    await download(ds, out("x.csv"), { format: "csv" });
+
+    expect(readFileSync(out("x.csv"), "utf8")).toBe(LINK_CSV);
+    expect(storage.seen.find((s) => s.route === signedRoute)!.headers["x-api-key"]).toBeUndefined();
+  });
+
+  it.each([
+    [410, "LINK_EXPIRED"],
+    [404, "LINK_NOT_FOUND"],
+    [403, "LINK_WRONG_CALLER"],
+    [403, "LINK_NOT_CHARGED"],
+  ])("a %i from the link is a typed error with code %s", async (status, code) => {
+    const routes: Record<string, Reply | Reply[]> = {
+      [ownRoute]: { status, json: { code, message: "Ask for a new link." } },
+    };
+    const { ds, api } = await ownApi(routes);
+    routes[LINK] = ownReady(api);
+
+    const err = await download(ds, out("x.csv"), { format: "csv" }).catch((e) => e);
+
+    expect(err).toBeInstanceOf(TopolabError);
+    expect(err.status).toBe(status);
+    expect(err.code).toBe(code);
+    expect(String(err.message)).toContain("Ask for a new link.");
+    expect(readdirSync(dir)).toEqual([]);
   });
 });

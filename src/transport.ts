@@ -77,27 +77,51 @@ export class Transport {
     return this.send(url, { method, headers, body: payload }, signal, errorFromResponse);
   }
 
-  /** GET a signed link. A signed link carries its own authorisation, so this is
-   *  a plain fetch: no API key, no Accept, no header of ours. Retries, timeout
-   *  and cancellation follow the same rules as every other request. */
+  /** GET a download link. The link is a URL on the API, so it is fetched with
+   *  the same `X-API-Key` as every other call, but only when its origin equals
+   *  the API base URL's origin; any other host (and any redirect to one) gets
+   *  no key and no header of ours. Redirects are followed by hand so the rule
+   *  applies to every hop. Retries, timeout and cancellation follow the same
+   *  rules as every other request. */
   async fetchSigned(url: string, signal?: AbortSignal): Promise<Response> {
-    const target = new URL(url, this.baseUrl + "/");
-    const queries = [...new Set([target.search.slice(1), url.split("?").slice(1).join("?").split("#")[0]])]
-      .filter((q) => q.length > 0)
-      .sort((a, b) => b.length - a.length);
-    return this.send(target, { method: "GET" }, signal, signedLinkError, (text) => withoutQuery(text, queries));
+    let target = new URL(url, this.baseUrl + "/");
+    const queries = new Set<string>();
+    const remember = (u: string, t: URL) => {
+      for (const q of [t.search.slice(1), u.split("?").slice(1).join("?").split("#")[0]]) if (q) queries.add(q);
+    };
+    remember(url, target);
+    const describe = (text: string) => withoutQuery(text, [...queries].sort((a, b) => b.length - a.length));
+    for (let hops = 0; ; hops++) {
+      const own = target.origin === new URL(this.baseUrl).origin;
+      const resp = await this.send(
+        target,
+        { method: "GET", headers: own ? { "X-API-Key": this.headers["X-API-Key"], "User-Agent": this.headers["User-Agent"] } : undefined, redirect: "manual" },
+        signal,
+        own ? errorFromResponse : signedLinkError,
+        describe,
+      );
+      const location = resp.headers.get("location");
+      if (resp.status >= 300 && resp.status < 400 && location) {
+        if (hops >= 5) throw new ConnectionError("too many redirects");
+        await resp.body?.cancel();
+        remember(location, new URL(location, target));
+        target = new URL(location, target);
+        continue;
+      }
+      return resp;
+    }
   }
 
   /** `describe` writes the message of an error raised before any answer from
    *  the error's own message. */
   private async send(
     url: URL,
-    init: { method: string; headers?: Record<string, string>; body?: string },
+    init: { method: string; headers?: Record<string, string>; body?: string; redirect?: "manual" },
     signal: AbortSignal | undefined,
     toError: (resp: Response) => Promise<TopolabError>,
     describe: (message: string) => string = (message) => message,
   ): Promise<Response> {
-    const { method, headers, body: payload } = init;
+    const { method, headers, body: payload, redirect } = init;
     let last: Response | undefined;
     for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
       const ctrl = new AbortController();
@@ -110,7 +134,7 @@ export class Transport {
       if (signal) signal.addEventListener("abort", onAbort);
       let resp: Response;
       try {
-        resp = await fetch(url, { method, headers, body: payload, signal: ctrl.signal });
+        resp = await fetch(url, { method, headers, body: payload, signal: ctrl.signal, ...(redirect ? { redirect } : {}) });
       } catch (e) {
         // Caller-initiated cancellation: surface immediately, never retry.
         if (signal?.aborted) throw new ConnectionError("request aborted by caller");
